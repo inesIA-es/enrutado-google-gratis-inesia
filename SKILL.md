@@ -43,6 +43,32 @@ hace el trabajo en lote. Embudo tipo: 1.000 piezas → Decision filtra las 50
   estricta y recortar antes de usar. Helium/Gemma sin cuota verificada:
   tratar un 429 como pausa, no como error a reintentar en bucle.
 
+## Mejora google/skills (2026-12-30, OK de Jose)
+
+Leídas selectivamente cuatro skills oficiales de `google/skills`
+(Apache-2.0; ideas reescritas, catálogo no instalado): Gemini API, RAG
+Engine, Eval Flywheel e IAM. Adaptado a `enrutador.py`:
+
+- **Niveles de confirmación R/RC/M**: lectura local sin confirmación;
+  consumo de cuota gratuita con vista previa de parámetros exactos
+  (`vista_previa`, no ejecuta); gasto o escritura fuera exige estimación
+  y OK previo de Jose, nunca en el mismo turno de la vista previa.
+- **RAG con cita o nada**: recuperar primero, umbral de similitud 0,5,
+  top_k acotado, deduplicar y citar la fuente de cada contexto
+  (`preparar_rag`). Sin contextos sobre el umbral se declara vacío, no
+  se inventa. Corpus privado nunca al nivel gratuito ni a Google Cloud
+  sin OK; embeddings/RAG de pago quedan fuera hasta estimación aprobada.
+- **Modelos retirados prohibidos** (`modelo_valido`) y **uso medido**
+  (`extraer_uso`): tokens de la respuesta, no estimados a ojo.
+- **Eval local con denominador** (`evaluar_casos`): casos con respuesta
+  esperada, fallos agrupados y comparación antes/después; no se baja el
+  umbral para que pase, se arregla la ruta.
+- **Cloud con mínimo privilegio**: proyecto y región explícitos, nunca
+  adivinados; sin claves de cuenta de servicio descargadas (ADC o
+  suplantación), clave API restringida a API/proyecto si se usa, y rol
+  predefinido más estrecho que sirva. El catálogo entero no se instala:
+  metería superficie de gasto y permisos que ya están acotados.
+
 ## Prueba de la adaptación (2026-12-30, coste 0 €)
 
 Embudo a escala con 20 titulares públicos: Decision 20/20 mercados,

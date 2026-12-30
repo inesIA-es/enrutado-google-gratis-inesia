@@ -16,6 +16,77 @@ LIMITES_DIA = {"gemini-decision-2": 10000, "gemini-transcribe-1": 300,
                "gemini-helium": None, "gemma-4-31b-it": None}  # None: sin verificar
 RUTAS = {"clasificar": "gemini-decision-2", "transcribir": "gemini-transcribe-1",
          "documento_largo": "gemini-helium", "lote": "gemma-4-31b-it"}
+# Adaptado el 2026-12-30 de google/skills (Apache-2.0, ideas reescritas):
+# modelos retirados que la skill oficial de Gemini manda no recomendar.
+MODELOS_RETIRADOS = ("gemini-2.5-", "gemini-2.0-", "gemini-1.5-", "gemini-1.0-",
+                     "gemini-pro", "text-embedding-004", "multimodal-embedding-001",
+                     "imagen-3.0")
+
+def modelo_valido(modelo):
+    return not modelo.startswith(MODELOS_RETIRADOS)
+
+def nivel_confirmacion(tarea, coste_estimado_eur=0.0, escribe=False):
+    """Niveles tipo R/RC/M de las skills oficiales, con normas de Jose.
+
+    R: solo lectura local, sin confirmación. RC: consume cuota/cómputo
+    gratuito, vista previa con parámetros exactos. M: gasta dinero o
+    escribe fuera, exige estimación y OK previo de Jose, nunca en el
+    mismo turno en que se presenta la vista previa.
+    """
+    if escribe or coste_estimado_eur > 0:
+        return "M"
+    if tarea in RUTAS:
+        return "RC"
+    return "R"
+
+def vista_previa(tarea, parametros, coste_estimado_eur=0.0, escribe=False):
+    """Vista previa en seco: no ejecuta nada, deja los parámetros exactos."""
+    return {"nivel": nivel_confirmacion(tarea, coste_estimado_eur, escribe),
+            "tarea": tarea, "modelo": RUTAS.get(tarea),
+            "parametros": parametros, "coste_estimado_eur": coste_estimado_eur,
+            "ejecutado": False,
+            "requiere_ok": nivel_confirmacion(tarea, coste_estimado_eur, escribe) == "M"}
+
+def preparar_rag(contextos, top_k=3, umbral=0.5):
+    """Filtra contextos recuperados: umbral, deduplicación y cita obligatoria.
+
+    Sin contextos por encima del umbral se devuelve vacío: eso es una
+    respuesta válida y se declara, no se rellena inventando.
+    """
+    vistos, salida = set(), []
+    for c in sorted(contextos, key=lambda x: -x.get("similitud", 0)):
+        texto = (c.get("texto") or "").strip()
+        if c.get("similitud", 0) < umbral or not texto or texto in vistos:
+            continue
+        vistos.add(texto)
+        salida.append({"texto": texto, "fuente": c.get("fuente", "sin fuente"),
+                       "similitud": c.get("similitud", 0)})
+        if len(salida) >= top_k:
+            break
+    return salida
+
+def extraer_uso(resp):
+    """Tokens medidos de la respuesta, para distinguir medido de estimado."""
+    u = resp.get("usageMetadata") or {}
+    return {"entrada": u.get("promptTokenCount"), "salida": u.get("candidatesTokenCount"),
+            "total": u.get("totalTokenCount")}
+
+def evaluar_casos(casos, predicciones):
+    """Eval local determinista: aciertos con denominador y fallos agrupados.
+
+    No se baja el umbral para que pase: si falla, se arregla la ruta.
+    """
+    fallos = {}
+    aciertos = 0
+    for caso, pred in zip(casos, predicciones):
+        if pred == caso["esperado"]:
+            aciertos += 1
+        else:
+            clave = f"{caso['esperado']}->{pred}"
+            fallos[clave] = fallos.get(clave, 0) + 1
+    total = len(casos)
+    return {"aciertos": aciertos, "total": total,
+            "tasa": (aciertos / total) if total else None, "fallos": fallos}
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a):
@@ -47,6 +118,8 @@ def enrutar(tarea, cuerpo, publico=True):
     if not publico:
         raise ValueError("puerta de privacidad: nivel gratuito solo material público")
     modelo = RUTAS[tarea]
+    if not modelo_valido(modelo):
+        raise ValueError(f"modelo retirado, no usar: {modelo}")
     p, cuota = _registro()
     usadas = cuota["llamadas"].get(modelo, 0)
     limite = LIMITES_DIA[modelo]
